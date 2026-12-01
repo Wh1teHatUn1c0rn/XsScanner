@@ -71,6 +71,15 @@ pytest
 
 GitHub Actions runs the suite on Python 3.10 to 3.14 on Linux, plus Windows, and checks that the built package installs and runs.
 
+## Verifying a download
+
+Release files are built by GitHub Actions, which signs a record of how each one was built.
+To check that a file you downloaded came from this repository's CI, use the GitHub CLI:
+
+```bash
+gh attestation verify xsscanner-2.0.0-py3-none-any.whl --repo Wh1teHatUn1c0rn/XsScanner
+```
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
