@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "xsscanner"
+dynamic = ["version"]
+description = "Reflected XSS scanner: crawls a site, submits payloads to every form field and URL parameter, and confirms which ones would execute."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Vuk Markovic" }]
+keywords = ["xss", "cross-site-scripting", "web-security", "scanner", "appsec", "bug-bounty"]
+classifiers = [
+    "Environment :: Console",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Topic :: Security",
+    "Topic :: Internet :: WWW/HTTP",
+]
+dependencies = ["requests>=2.28", "beautifulsoup4>=4.11"]
+
+[project.urls]
+Homepage = "https://github.com/Wh1teHatUn1c0rn/XsScanner"
+
+[project.scripts]
+xsscanner = "xsscanner:main"
+
+[tool.setuptools]
+packages = ["xsscanner"]
+
+[tool.setuptools.package-data]
+xsscanner = ["payloads.txt"]
+
+[tool.setuptools.dynamic]
+version = { attr = "xsscanner.__version__" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

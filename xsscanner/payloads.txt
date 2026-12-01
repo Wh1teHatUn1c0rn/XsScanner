@@ -1,4 +1,4 @@
-# XSS payloads for xssvulnscanner.py --payloads payloads.txt
+# XSS payloads for XsScanner: --payloads full
 # One payload per line. Lines starting with # are ignored.
 # Source: PortSwigger XSS cheat sheet, https://portswigger.net/web-security/cross-site-scripting/cheat-sheet
 <script>alert('XSS Vulnerability Found!');</script>
