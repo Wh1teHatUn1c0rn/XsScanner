@@ -10,6 +10,12 @@ or are authorized to test.
 
 ![XsScanner crawling the bundled practice lab: three confirmed XSS findings, safe pages clean](docs/demo.svg)
 
+## Architecture
+
+![XsScanner architecture: crawl, extract inputs, inject payloads, then check where each marker landed](docs/architecture.drawio.svg)
+
+The SVG carries its draw.io source, so it opens for editing in [draw.io](https://app.diagrams.net).
+
 ## How it works
 
 Loads the start URL (and, with `--crawl`, same-site pages), collects every form field and
