@@ -30,6 +30,13 @@ Every payload carries a random marker, so a hit traces to the exact request. The
 built in; `--payloads full` uses the 421 [PortSwigger cheat-sheet](https://portswigger.net/web-security/cross-site-scripting/cheat-sheet)
 payloads, or pass your own file. Stored and DOM XSS are out of scope.
 
+## Proof of concept
+
+`python examples/poc/run_poc.py` scans a fictional shop with seven planted XSS flaws, each next to a
+safe twin, then replays every finding in headless Chrome or Edge. All seven are found, no safe page
+is flagged, and every CONFIRMED payload runs in the browser. Building it caught four wrong verdicts,
+now fixed. Details: [examples/poc](examples/poc/README.md).
+
 ## Install
 
 ```bash
@@ -55,9 +62,9 @@ Exit code 1 when anything is found, so it can gate CI. A deliberately vulnerable
 pip install -r requirements.txt pytest && pytest
 ```
 
-Tests cover context detection, form parsing, and a crawl of the practice lab that must find exactly
-its three flaws while the safe pages stay clean under all 421 payloads. CI runs on Python 3.10–3.14,
-Linux and Windows. Release provenance:
+Tests cover context detection, form parsing, a crawl of the practice lab that must find exactly its
+three flaws while the safe pages stay clean under all 421 payloads, and the proof of concept. CI
+runs on Python 3.10–3.14, Linux and Windows. Release provenance:
 `gh attestation verify xsscanner-*.whl --repo Wh1teHatUn1c0rn/XsScanner`.
 
 ## License
