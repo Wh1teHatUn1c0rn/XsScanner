@@ -14,6 +14,9 @@ RUN_POC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 
 @pytest.fixture(scope="module")
 def poc():
+    # The source package ships tests/ but not examples/, so there is nothing to run there.
+    if not os.path.isfile(RUN_POC):
+        pytest.skip("no examples/: not running from a checkout")
     spec = importlib.util.spec_from_file_location("run_poc", RUN_POC)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
