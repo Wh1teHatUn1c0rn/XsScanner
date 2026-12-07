@@ -26,9 +26,49 @@ import lab  # noqa: E402
     ("<a href='javascript:alert(111111)'>x</a>", "javascript:alert(111111)", True),
     ("<p>javascript:alert(111111)</p>", "javascript:alert(111111)", False),
     ("<input value=\"\" autofocus onfocus=alert(111111) x=\"\">", "\" autofocus onfocus=alert(111111) x=\"", True),
+    # markup inside textarea and title is plain text to a browser, until the element is closed
+    ("<textarea><script>alert(111111)</script></textarea>", "<script>alert(111111)</script>", False),
+    ("<title><script>alert(111111)</script></title>", "<script>alert(111111)</script>", False),
+    ("<textarea></textarea><script>alert(111111)</script></textarea>",
+     "</textarea><script>alert(111111)</script>", True),
+    ("<!-- <script>alert(111111)</script> -->", "<script>alert(111111)</script>", False),
+    # only handlers that fire with no click, hover or keypress count
+    ("<input value=\"\" onload=alert(111111)>", "\" onload=alert(111111)", False),
+    ("<p onmouseover=alert(111111)>x</p>", "<p onmouseover=alert(111111)>", False),
+    ("<details ontoggle=alert(111111)>", "<details ontoggle=alert(111111)>", False),
+    ("<details open ontoggle=alert(111111)>", "<details open ontoggle=alert(111111)>", True),
+    ("<img src=x onerror=alert(111111)>", "<img src=x onerror=alert(111111)>", True),
+    ("<svg onload=alert(111111)>", "<svg onload=alert(111111)>", True),
 ])
 def test_confirm_execution(page, payload, executes):
     assert bool(xsscanner.confirm_execution(page, "111111", payload)) is executes
+
+
+def response(text, kind="text/html; charset=utf-8"):
+    return SimpleNamespace(text=text, headers={"Content-Type": kind})
+
+
+def test_responses_a_browser_does_not_render_are_never_findings():
+    payload = "<script>alert(111111)</script>"
+    assert xsscanner.Scanner.verdict(response(payload), payload, "111111")[0] == "confirmed"
+    for kind in ("application/json", "text/plain; charset=utf-8"):
+        assert xsscanner.Scanner.verdict(response(payload, kind), payload, "111111") is None
+
+
+def test_a_payload_stuck_inside_a_javascript_string_is_not_a_reflection():
+    payload = "{{constructor('alert(1)')()}}"
+    assert not xsscanner.meaningful_reflection(payload, f'<script>var a = "{payload}";</script>')
+    assert xsscanner.meaningful_reflection(payload, f"<script>var a = '{payload}';</script>")
+    assert xsscanner.meaningful_reflection(payload, f"<p>{payload}</p>")
+
+
+def test_a_reflected_hit_does_not_stop_the_search_for_a_confirmed_one():
+    # The first quick payload comes back raw but inert inside the textarea; the textarea
+    # breakout later in the list is the one that runs, and it is what gets reported.
+    s = xsscanner.Scanner(SimpleNamespace(payloads=None, all=False, delay=0.0, timeout=5.0))
+    s.try_payloads(lambda p: response(f"<textarea>{p}</textarea>"),
+                   {"url": "http://x.test/r", "method": "post", "param": "text", "found_on": "http://x.test/r"})
+    assert [(f["status"], f["payload"][:11]) for f in s.findings] == [("confirmed", "</textarea>")]
 
 
 def test_forms_are_parsed_with_action_method_and_defaults():

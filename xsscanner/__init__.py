@@ -10,9 +10,11 @@ context could not be confirmed.
 Only test applications you own or are authorized to test.
 """
 import argparse
+import html
 import json
 import os
 import random
+import re
 import sys
 import time
 from collections import deque
@@ -45,6 +47,18 @@ QUICK_PAYLOADS = [
 SKIP_INPUT_TYPES = {"submit", "button", "image", "reset", "file", "checkbox", "radio", "password"}
 URL_ATTRS = ("href", "src", "action", "formaction", "data")
 
+# Responses a browser renders as a document; anything else (JSON, plain text) never runs a payload.
+RENDERED_TYPES = {"", "text/html", "application/xhtml+xml", "image/svg+xml", "text/xml", "application/xml"}
+
+# Comments and script/style blocks are kept whole; inside textarea, title and the like, a browser
+# reads markup as plain text, which html.parser does not know, so their content is escaped first.
+_RAW_TEXT = re.compile(
+    r"<!--.*?(?:-->|\Z)"
+    r"|<(script|style)\b.*?(?:</\1(?:[\s/][^>]*)?>|\Z)"
+    r"|<(textarea|title|xmp|iframe|noembed|noframes|noscript)\b([^>]*)>(.*?)(</\2(?:[\s/][^>]*)?>|\Z)",
+    re.I | re.S)
+_SCRIPT_BODY = re.compile(r"<script\b[^>]*>(.*?)(?:</script(?:[\s/][^>]*)?>|\Z)", re.I | re.S)
+
 
 def load_payloads(path):
     if path == "full":
@@ -53,8 +67,8 @@ def load_payloads(path):
         return [l.rstrip("\n") for l in fh if l.strip() and not l.startswith("#")]
 
 
-def outside_js_string(code, index):
-    """True when code[index] is real JavaScript, not inside a string, template or comment."""
+def js_state(code, index):
+    """What code[index] sits in: None for real JavaScript, else the open quote, '//' or '/*'."""
     quote, i = None, 0
     while i < index:
         c = code[i]
@@ -73,7 +87,45 @@ def outside_js_string(code, index):
         elif code.startswith("//", i) or code.startswith("/*", i):
             quote, i = code[i:i + 2], i + 1
         i += 1
-    return quote is None
+    return quote
+
+
+def outside_js_string(code, index):
+    """True when code[index] is real JavaScript, not inside a string, template or comment."""
+    return js_state(code, index) is None
+
+
+def as_browser_sees(html_text):
+    """The page with textarea/title-style content escaped, so the parser agrees with a browser."""
+    def escape_raw(m):
+        if not m.group(2):
+            return m.group(0)
+        return f"<{m.group(2)}{m.group(3)}>{html.escape(m.group(4), quote=False)}{m.group(5)}"
+    return _RAW_TEXT.sub(escape_raw, html_text)
+
+
+def fires_unprompted(tag, attr):
+    """True when a browser runs this event handler by itself, with no click, hover or keypress."""
+    name = tag.name.lower()
+    if attr in ("onfocus", "onfocusin"):
+        return tag.has_attr("autofocus")
+    if attr == "onload":
+        return name in ("body", "svg", "iframe", "frameset", "style")
+    if attr == "onpageshow":
+        return name == "body"
+    if attr == "onerror":
+        if name == "input":
+            return str(tag.get("type", "")).lower() == "image" and tag.has_attr("src")
+        return name in ("img", "video", "audio", "source", "script") and tag.has_attr("src")
+    if attr == "ontoggle":
+        return name == "details" and tag.has_attr("open")
+    if attr in ("onbegin", "onend"):
+        return name in ("animate", "set", "animatetransform", "animatemotion")
+    return False
+
+
+def renders_as_html(content_type):
+    return content_type.split(";")[0].strip().lower() in RENDERED_TYPES
 
 
 def confirm_execution(html_text, marker, payload=""):
@@ -81,11 +133,11 @@ def confirm_execution(html_text, marker, payload=""):
     if not marker:
         return None
     needle = f"alert({marker})"
-    soup = BeautifulSoup(html_text, "html.parser")
+    soup = BeautifulSoup(as_browser_sees(html_text), "html.parser")
     for tag in soup.find_all(True):
         for attr, value in tag.attrs.items():
             value = " ".join(value) if isinstance(value, list) else str(value)
-            if attr.lower().startswith("on") and needle in value:
+            if attr.lower().startswith("on") and needle in value and fires_unprompted(tag, attr.lower()):
                 return f"<{tag.name} {attr}=...> event handler"
             if attr.lower() in URL_ATTRS and value.strip().lower().startswith("javascript:") and needle in value:
                 return f"<{tag.name} {attr}=javascript:...> URL"
@@ -102,9 +154,29 @@ def confirm_execution(html_text, marker, payload=""):
     return None
 
 
+def escapes_nothing(html_text, payload, start):
+    """True when this copy of the payload sits inside a JavaScript string it cannot close."""
+    for m in _SCRIPT_BODY.finditer(html_text):
+        if m.start(1) <= start < m.end(1):
+            quote = js_state(m.group(1), start - m.start(1))
+            return (quote in ("'", '"', "`") and quote not in payload and "\\" not in payload
+                    and "</script" not in payload.lower() and not (quote == "`" and "${" in payload))
+    return False
+
+
+def reflected_raw(payload, html_text):
+    """The payload came back verbatim somewhere other than a JavaScript string it cannot leave."""
+    start = html_text.find(payload)
+    while start != -1:
+        if not escapes_nothing(html_text, payload, start):
+            return True
+        start = html_text.find(payload, start + 1)
+    return False
+
+
 def meaningful_reflection(payload, html_text):
     """An unescaped echo only matters if the payload carries HTML or JS syntax characters."""
-    return any(c in payload for c in "<>\"'") and payload in html_text
+    return any(c in payload for c in "<>\"'") and reflected_raw(payload, html_text)
 
 
 class Scanner:
@@ -181,42 +253,61 @@ class Scanner:
 
     # ------------------------------------------------------------ testing
 
-    def check(self, resp, payload, marker, where):
-        if resp is None:
-            return False
+    @staticmethod
+    def verdict(resp, payload, marker):
+        """(status, evidence) for one response, or None when the payload did nothing."""
+        if resp is None or not renders_as_html(resp.headers.get("Content-Type", "")):
+            return None
         evidence = confirm_execution(resp.text, marker, payload)
-        if evidence or (marker is None and meaningful_reflection(payload, resp.text)) \
-                or (marker and "<" in payload and payload in resp.text):
-            finding = dict(where, payload=payload,
-                           status="confirmed" if evidence else "reflected",
-                           evidence=evidence or "payload reflected unescaped; check the context by hand")
-            self.findings.append(finding)
-            label = "CONFIRMED" if evidence else "reflected"
-            print(f"  [+] {label}: {where['method'].upper()} {where['url']} param={where['param']} payload={payload[:70]}")
-            return True
-        return False
+        if evidence:
+            return "confirmed", evidence
+        if (marker is None and meaningful_reflection(payload, resp.text)) \
+                or (marker and "<" in payload and reflected_raw(payload, resp.text)):
+            return "reflected", "payload reflected unescaped; check the context by hand"
+        return None
+
+    def report(self, finding, resp=None):
+        """Record a finding. resp is the response behind it, for subclasses that keep evidence."""
+        self.findings.append(finding)
+        label = "CONFIRMED" if finding["status"] == "confirmed" else "reflected"
+        print(f"  [+] {label}: {finding['method'].upper()} {finding['url']} param={finding['param']} "
+              f"payload={finding['payload'][:70]}")
+
+    def try_payloads(self, send, where):
+        """Send each payload. Without --all, stop at the first confirmed hit; a merely reflected
+        one is kept back while traceable payloads remain, since a later one may confirm it."""
+        held = None
+        for payload, marker in self.payloads:
+            resp = send(payload)
+            result = self.verdict(resp, payload, marker)
+            if not result:
+                continue
+            finding = dict(where, payload=payload, status=result[0], evidence=result[1])
+            if self.args.all:
+                self.report(finding, resp)
+            elif result[0] == "confirmed" or marker is None:
+                return self.report(finding, resp)
+            elif held is None:
+                held = (finding, resp)
+        if held:
+            self.report(*held)
 
     def test_form(self, form):
         for field in form["injectable"]:
-            for payload, marker in self.payloads:
-                data = dict(form["fields"], **{field: payload})
-                resp = self.request(form["method"], form["action"], data)
-                where = {"url": form["action"], "method": form["method"], "param": field, "found_on": form["page"]}
-                if self.check(resp, payload, marker, where) and not self.args.all:
-                    break
+            where = {"url": form["action"], "method": form["method"], "param": field, "found_on": form["page"]}
+            self.try_payloads(lambda p: self.request(form["method"], form["action"], dict(form["fields"], **{field: p})),
+                              where)
 
     def test_params(self, url):
         parts = urlparse(url)
         params = parse_qsl(parts.query, keep_blank_values=True)
         base = urlunparse(parts._replace(query=""))
         for i, (name, _) in enumerate(params):
-            for payload, marker in self.payloads:
+            def send(payload):
                 trial = list(params)
                 trial[i] = (name, payload)
-                resp = self.request("get", base + "?" + urlencode(trial))
-                where = {"url": base, "method": "get", "param": name, "found_on": url}
-                if self.check(resp, payload, marker, where) and not self.args.all:
-                    break
+                return self.request("get", base + "?" + urlencode(trial))
+            self.try_payloads(send, {"url": base, "method": "get", "param": name, "found_on": url})
 
     def run(self, start):
         pages = self.crawl(start)

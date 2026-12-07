@@ -21,8 +21,10 @@ The SVG carries its draw.io source, so it opens for editing in [draw.io](https:/
 Loads the start URL (and, with `--crawl`, same-site pages), collects every form field and
 query parameter, and submits payloads one field at a time. Each response is classified:
 
-- **Confirmed** — the payload landed where a browser would run it (event handler, `javascript:` URL, or a `<script>` block outside any string).
+- **Confirmed** — the payload landed where a browser would run it (an event handler that fires on its own, a `javascript:` URL, or a `<script>` block outside any string).
 - **Reflected** — it came back unescaped but the context is unconfirmed; check by hand.
+
+Responses a browser does not render as a page, such as JSON or plain text, are never findings.
 
 Every payload carries a random marker, so a hit traces to the exact request. The quick set is
 built in; `--payloads full` uses the 421 [PortSwigger cheat-sheet](https://portswigger.net/web-security/cross-site-scripting/cheat-sheet)
