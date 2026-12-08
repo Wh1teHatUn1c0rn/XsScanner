@@ -11,6 +11,8 @@ import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+PORT = 8602
+
 PAGE = "<!doctype html><html><head><title>Acme Shop</title></head><body>{}</body></html>"
 
 # (path, how it reflects, exploitable in a browser?)
@@ -117,6 +119,9 @@ def make_server(port=0):
 
 
 if __name__ == "__main__":
-    srv = make_server(int(sys.argv[1]) if len(sys.argv) > 1 else 8602)
-    print(f"acme-shop on http://127.0.0.1:{srv.server_address[1]}/")
-    srv.serve_forever()
+    srv = make_server(int(sys.argv[1]) if len(sys.argv) > 1 else PORT)
+    print(f"acme-shop on http://127.0.0.1:{srv.server_address[1]}/  (Ctrl+C stops it)")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        print("acme-shop stopped")

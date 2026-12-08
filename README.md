@@ -35,7 +35,8 @@ payloads, or pass your own file. Stored and DOM XSS are out of scope.
 `python examples/poc/run_poc.py` scans a fictional shop with seven planted XSS flaws, each next to a
 safe twin, then replays every finding in headless Chrome or Edge. All seven are found, no safe page
 is flagged, and every CONFIRMED payload runs in the browser. Building it caught four wrong verdicts,
-now fixed. Details: [examples/poc](examples/poc/README.md).
+now fixed. Add `--show` to watch each finding run in a visible browser window. Details:
+[examples/poc](examples/poc/README.md).
 
 ## Install
 

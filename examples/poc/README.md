@@ -9,12 +9,18 @@ to mean the payload runs, not just that it came back.
 python examples/poc/run_poc.py                  # scans, plus the browser check if Chrome or Edge is found
 python examples/poc/run_poc.py --no-browser     # scans only
 python examples/poc/run_poc.py --browser PATH   # a specific Chrome, Chromium or Edge
+python examples/poc/run_poc.py --show           # then opens each finding in a visible browser window
 ```
 
 Needs the scanner's requirements. The browser check runs a local Chrome, Chromium or Edge headless,
 with `alert()` hooked. Everything stays on 127.0.0.1, and the script exits 0 only when every claim
 holds. [`tests/test_poc.py`](../../tests/test_poc.py) runs it in CI, browser check included (GitHub's
 runners have Chrome).
+
+`--show` is for watching it, or recording it. After the checks, each finding is sent to the shop
+again from a visible browser window, one page at a time, and the real alert box opens. The windows
+are guest windows on throwaway profiles. [RECORDING.md](RECORDING.md) is the shot list for the demo
+video.
 
 ## Result
 
