@@ -54,9 +54,16 @@ BROWSERS = ["chrome", "google-chrome", "google-chrome-stable", "chromium", "chro
 
 # Prepended to each replayed page: alert() leaves a mark in the DOM instead of opening a dialog,
 # and javascript: links are clicked once the page has loaded, as a visitor would.
+# A headless window does not always get keyboard focus (it varies on Windows), and Chrome holds
+# back focus events until it does. In that case the autofocused element, the one autofocus
+# picks, gets the focus events a visible window would have delivered. A focused window is left alone.
 HOOK = ("<script>window.alert=function(m){document.documentElement.setAttribute('data-fired',String(m))};"
         "addEventListener('load',function(){document.querySelectorAll('a[href]').forEach(function(a){"
-        "if(/^\\s*javascript:/i.test(a.getAttribute('href')))a.click()})})</script>")
+        "if(/^\\s*javascript:/i.test(a.getAttribute('href')))a.click()});"
+        "setTimeout(function(){if(document.hasFocus())return;var e=document.activeElement;"
+        "if(!e||e===document.body){e=document.querySelector('[autofocus]');if(e)e.focus()}"
+        "if(e&&e!==document.body){e.dispatchEvent(new FocusEvent('focus'));"
+        "e.dispatchEvent(new FocusEvent('focusin',{bubbles:true}))}},100)})</script>")
 
 
 def say(text=""):
