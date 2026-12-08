@@ -54,16 +54,22 @@ BROWSERS = ["chrome", "google-chrome", "google-chrome-stable", "chromium", "chro
 
 # Prepended to each replayed page: alert() leaves a mark in the DOM instead of opening a dialog,
 # and javascript: links are clicked once the page has loaded, as a visitor would.
-# A headless window does not always get keyboard focus (it varies on Windows), and Chrome holds
-# back focus events until it does. In that case the autofocused element, the one autofocus
-# picks, gets the focus events a visible window would have delivered. A focused window is left alone.
-HOOK = ("<script>window.alert=function(m){document.documentElement.setAttribute('data-fired',String(m))};"
+# A hidden headless window can also miss what a visible one would do (this varies on Windows):
+# Chrome runs autofocus while drawing a frame, which a window it thinks is covered may never do,
+# and it holds back focus events while the window lacks keyboard focus. So once the page has
+# loaded, the first autofocus element is focused if nothing is yet. That does nothing to an element
+# a browser cannot focus. Held-back focus events are then delivered. data-why records what the
+# page saw, for the report when a payload does not run.
+HOOK = ("<script>var frames=0;requestAnimationFrame(function(){frames=1});"
+        "window.alert=function(m){document.documentElement.setAttribute('data-fired',String(m))};"
         "addEventListener('load',function(){document.querySelectorAll('a[href]').forEach(function(a){"
         "if(/^\\s*javascript:/i.test(a.getAttribute('href')))a.click()});"
-        "setTimeout(function(){if(document.hasFocus())return;var e=document.activeElement;"
-        "if(!e||e===document.body){e=document.querySelector('[autofocus]');if(e)e.focus()}"
-        "if(e&&e!==document.body){e.dispatchEvent(new FocusEvent('focus'));"
-        "e.dispatchEvent(new FocusEvent('focusin',{bubbles:true}))}},100)})</script>")
+        "setTimeout(function(){var d=document,e=d.activeElement,was=e?e.tagName.toLowerCase():'none';"
+        "if(!e||e===d.body){var c=d.querySelector('[autofocus]');if(c){c.focus();e=d.activeElement}}"
+        "if(e&&e!==d.body&&!d.hasFocus()){e.dispatchEvent(new FocusEvent('focus'));"
+        "e.dispatchEvent(new FocusEvent('focusin',{bubbles:true}))}"
+        "d.documentElement.setAttribute('data-why','window focused: '+d.hasFocus()+', frame drawn: '+"
+        "(frames?'yes':'no')+', focused element at load: '+was)},100)})</script>")
 
 
 def say(text=""):
@@ -155,17 +161,23 @@ class Replayer:
     """Serves captured responses unchanged (plus HOOK) and asks a headless browser what ran."""
 
     def __init__(self, browser):
-        self.browser, self.pages = browser, PageServer()
+        self.browser, self.pages, self.why = browser, PageServer(), None
         self.profile = tempfile.TemporaryDirectory(prefix="xsscanner-poc-", ignore_cleanup_errors=True)
 
     def fired(self, content_type, body):
-        """The value alert() was called with when a browser loaded this response, or None."""
+        """The value alert() was called with when a browser loaded this response, or None.
+        Afterwards, self.why says what the page saw: focus, drawing, the focused element."""
         url = self.pages.add(content_type, (HOOK + body) if xsscanner.renders_as_html(content_type) else body)
+        # The last three switches keep a hidden window drawing and running as a visible one would.
         argv = [self.browser, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
-                f"--user-data-dir={self.profile.name}", "--virtual-time-budget=3000", "--dump-dom", url]
+                f"--user-data-dir={self.profile.name}", "--virtual-time-budget=3000",
+                "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
+                "--disable-features=CalculateNativeWinOcclusion", "--dump-dom", url]
         if sys.platform.startswith("linux"):
             argv.insert(1, "--no-sandbox")   # CI containers; the page is our own replay, on 127.0.0.1
         out = subprocess.run(argv, capture_output=True, text=True, timeout=90).stdout
+        why = re.search(r'data-why="([^"]*)"', out)
+        self.why = why.group(1) if why else "the page never finished loading"
         match = re.search(r'data-fired="([^"]*)"', out)
         return match.group(1) if match else None
 
@@ -198,14 +210,15 @@ def run(browser=None, base=None):
 
     result = {"quick": by_path(quick.findings), "full": by_path(full.findings), "api": api.findings,
               "requests": quick.requests_made + full.requests_made + api.requests_made,
-              "base": base, "browser": browser, "fired": {}, "follow_up": {}}
+              "base": base, "browser": browser, "fired": {}, "why": {}, "follow_up": {}}
     if browser:
         say(f"Replaying each finding in headless {os.path.basename(browser)}")
         replay = Replayer(browser)
         try:
             for path in [page_path(p) for p in target.PAGES if page_path(p) in result["quick"]]:
                 fired = result["fired"][path] = replay.fired(*result["quick"][path]["_response"])
-                say(f"  {path}: {f'alert({fired}) ran' if fired else 'nothing ran'}")
+                result["why"][path] = replay.why
+                say(f"  {path}: {f'alert({fired}) ran' if fired else f'nothing ran ({replay.why})'}")
             for path, (payload, marker, response) in follow_ups.items():
                 fired = replay.fired(*response) == marker
                 result["follow_up"][path] = (payload, fired)
@@ -231,8 +244,9 @@ def check(result):
     if result["browser"]:
         for path, finding in sorted(quick.items()):
             if finding["status"] == "confirmed":
-                checks.append((result["fired"].get(path) == finding["payload"].split("alert(")[1].split(")")[0],
-                               f"browser runs the confirmed payload on {path}"))
+                held = result["fired"].get(path) == finding["payload"].split("alert(")[1].split(")")[0]
+                why = "" if held else f" (it did not: {result['why'].get(path)})"
+                checks.append((held, f"browser runs the confirmed payload on {path}{why}"))
         for path, finding in sorted(quick.items()):
             if finding["status"] == "reflected":
                 checks.append((result["fired"].get(path) is None,
